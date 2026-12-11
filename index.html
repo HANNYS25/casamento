@@ -109,6 +109,12 @@ dialog label{display:grid;gap:4px;font-size:14px;color:var(--mut)}
 #gate input{background:#fff;color:#2a1a20}
 #gate button{background:var(--gold);color:#2a1a20}
 #gerr{color:#ffd0cf;min-height:1.4em}
+.stline{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding-bottom:6px}
+.stline #status{padding-bottom:0}
+button.lnk{background:transparent;color:#f0cfd3;border:1px solid #ffffff40;min-height:34px;padding:4px 12px;font-size:13px}
+button.lnk:hover{background:#ffffff14}
+#dsenha p{margin:0;color:var(--mut);font-size:15px}
+#serr{color:#c0392b;min-height:1.2em;font-size:14px}
 @media(max-width:820px){.hero,.grid2{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut);font-size:13px}.stack td:empty{display:none}.stack tfoot tr{border:0}.row2{grid-template-columns:minmax(0,1fr)}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -138,7 +144,7 @@ dialog label{display:grid;gap:4px;font-size:14px;color:var(--mut)}
     <div><span>Outras entradas</span><b id="f-ent">–</b></div>
    </div>
   </div>
-  <div id="status">Carregando…</div>
+  <div class="stline"><div id="status">Carregando…</div><button type="button" class="lnk" id="bsenha">Trocar senha</button></div>
   <nav aria-label="Seções">
    <a href="#resumo">Resumo</a><a href="#gastos">Gastos</a><a href="#banca">Banca</a><a href="#entradas">Entradas</a>
   </nav>
@@ -187,6 +193,7 @@ dialog label{display:grid;gap:4px;font-size:14px;color:var(--mut)}
 
 <div id="gate" hidden><form id="gform"><h1>Nosso casamento</h1><p id="gmsg">Digite a senha do casal para entrar.</p><input id="gpass" type="password" autocomplete="current-password" placeholder="Senha" aria-label="Senha"><button type="submit">Entrar</button><div id="gerr" role="alert"></div></form></div>
 <dialog id="dlg"><form id="frm" method="dialog"></form></dialog>
+<dialog id="dsenha"><form id="fsenha" method="dialog"><h3>Trocar a senha</h3><p id="smsg">A senha nova vale para todo mundo que usa o app. Depois de trocar, passe a senha nova para quem precisa.</p><label>Senha nova<input id="snova" type="password" autocomplete="new-password" minlength="4" required></label><label>Repita a senha nova<input id="sconf" type="password" autocomplete="new-password" minlength="4" required></label><div id="serr" role="alert"></div><div class="acts"><button type="button" class="ghost" id="scan">Agora não</button><button type="submit">Salvar senha nova</button></div></form></dialog>
 <div id="toast" hidden role="status"><span id="tmsg"></span><button id="tundo">Desfazer</button></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js" defer></script>
 
@@ -204,7 +211,7 @@ const FORMS={
  entradas:{t:"entrada",f:[["data","Data","date"],["desc","Descrição","text"],["orig","Origem","sel",ORIG],["valor","Valor","money"]]}
 };
 const S={gastos:{},banca:{},entradas:{},cfg:{}};
-let senha="",pend=0,gen=0,online=false;
+let senha="",pend=0,gen=0,online=false,avisou=false;
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const n=v=>{const x=parseFloat(String(v??"").replace(/\./g,"").replace(",","."));return isFinite(x)?x:0};
@@ -238,7 +245,7 @@ async function load(){
   const j=await api({acao:"carregar"});
   if(g!==gen||pend>0)return;
   const d=j.dados;for(const k of ["gastos","banca","entradas"])S[k]=d[k]||{};S.cfg=d.cfg||{};
-  online=true;cache();render();st("Tudo salvo na Planilha Google · quem tem a senha vê os mesmos números.");
+  online=true;cache();render();if(d.provisoria&&!avisou){avisou=true;abrirSenha(true)}st("Tudo salvo na Planilha Google · quem tem a senha vê os mesmos números.");
  }catch(e){
   if(e.code==="senha"){lock("Senha incorreta. Tente de novo.");return}
   online=false;st("Sem conexão com a planilha agora. Tentando de novo…");
@@ -442,6 +449,20 @@ $("#bxl").addEventListener("click",async()=>{
 $("#bxl").hidden=false;
 
 /* ---------- conexão ---------- */
+function abrirSenha(prov){
+ $("#smsg").textContent=prov?"Vocês entraram com a senha provisória. Criem agora a senha do casal: ela passa a valer para todo mundo que usa o app.":"A senha nova vale para todo mundo que usa o app. Depois de trocar, passe a senha nova para quem precisa.";
+ $("#snova").value="";$("#sconf").value="";$("#serr").textContent="";if(!$("#dsenha").open)$("#dsenha").showModal();$("#snova").focus();
+}
+$("#bsenha").addEventListener("click",()=>abrirSenha(false));
+$("#scan").addEventListener("click",()=>$("#dsenha").close());
+$("#fsenha").addEventListener("submit",async ev=>{
+ ev.preventDefault();const n=$("#snova").value.trim(),c=$("#sconf").value.trim();
+ if(n.length<4){$("#serr").textContent="Use pelo menos 4 letras ou números.";return}
+ if(n!==c){$("#serr").textContent="As duas senhas não estão iguais.";return}
+ $("#serr").textContent="Salvando…";
+ try{await api({acao:"trocarSenha",nova:n});senha=n;try{localStorage.setItem(SK,n)}catch(e){}$("#dsenha").close();toast("Senha trocada. Passe a senha nova para quem usa o app.")}
+ catch(e){if(e.code==="senha"){$("#dsenha").close();lock("A senha mudou. Digite a nova.");return}$("#serr").textContent="Não consegui trocar: "+(e.message||e)}
+});
 function lock(msg){senha="";try{localStorage.removeItem(SK)}catch(e){}$("#gerr").textContent=msg||"";$("#gate").hidden=false;$("#gpass").value="";$("#gpass").focus()}
 $("#gform").addEventListener("submit",async ev=>{
  ev.preventDefault();const v=$("#gpass").value.trim();if(!v)return;
@@ -454,7 +475,7 @@ if(!/^https:\/\/script\.google\.com\//.test(API_URL)){
 }else{
  fromCache();render();
  if(!senha)lock();else load();
- setInterval(()=>{if(senha&&!document.hidden&&!$("#dlg").open&&!pend)load()},20000);
+ setInterval(()=>{if(senha&&!document.hidden&&!$("#dlg").open&&!$("#dsenha").open&&!pend)load()},20000);
  document.addEventListener("visibilitychange",()=>{if(!document.hidden&&senha)load()});
 }
 }
