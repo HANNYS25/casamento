@@ -115,6 +115,18 @@ button.lnk{background:transparent;color:#f0cfd3;border:1px solid #ffffff40;min-h
 button.lnk:hover{background:#ffffff14}
 #dsenha p{margin:0;color:var(--mut);font-size:15px}
 #serr{color:#c0392b;min-height:1.2em;font-size:14px}
+.fx-nav{display:flex;gap:8px;align-items:center;margin:0 0 16px;max-width:420px}
+.fx-nav select{flex:1;font-weight:600}
+.fx-nav button{width:48px;padding:0;font-size:22px;flex:none}
+.fx-in{text-align:right;max-width:140px;margin-left:auto;display:block}
+#fx-mes tbody tr,#fx-todos tbody tr{cursor:default}
+#fx-todos tbody tr[data-fxgo]{cursor:pointer}
+#fx-mes td{vertical-align:middle}
+#fx-mes small{display:block;color:var(--mut);font-size:12px}
+#fx-mes tr.ent td{background:var(--card)}
+tr.sel td{background:var(--card);font-weight:600}
+@media(min-width:601px){#fx-todos td:first-child{white-space:nowrap}}
+@media(max-width:600px){.fx-in{max-width:none;margin-left:0}}
 @media(max-width:820px){.hero,.grid2{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mut);font-size:13px}.stack td:empty{display:none}.stack tfoot tr{border:0}.row2{grid-template-columns:minmax(0,1fr)}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -146,7 +158,7 @@ button.lnk:hover{background:#ffffff14}
   </div>
   <div class="stline"><div id="status">Carregando…</div><button type="button" class="lnk" id="bsenha">Trocar senha</button></div>
   <nav aria-label="Seções">
-   <a href="#resumo">Resumo</a><a href="#gastos">Gastos</a><a href="#banca">Banca</a><a href="#entradas">Entradas</a>
+   <a href="#resumo">Resumo</a><a href="#fluxo">Fluxo de caixa</a><a href="#gastos">Gastos</a><a href="#banca">Banca</a><a href="#entradas">Entradas</a>
   </nav>
  </div>
 </header>
@@ -165,6 +177,16 @@ button.lnk:hover{background:#ffffff14}
     <dl class="kv" id="kv"></dl>
    </div>
   </div>
+ </section>
+
+ <section id="v-fluxo" hidden>
+  <div class="head"><h2>Fluxo de caixa</h2></div>
+  <div id="fx-nav"></div>
+  <div id="fx-mes"></div>
+  <p class="note">Digite quanto planejam gastar e quanto gastaram de verdade em cada categoria, mês a mês. Salva sozinho na Planilha Google. Diferença verde = gastou menos que o planejado; vermelha = gastou mais. O realizado das entradas vem da aba Entradas, pela data.</p>
+  <h3 style="margin-top:34px">Todos os meses</h3>
+  <div id="fx-todos"></div>
+  <p class="note">Toque num mês para abrir. Saldo acumulado = entradas realizadas − gastos realizados, somando mês a mês.</p>
  </section>
 
  <section id="v-gastos" hidden>
@@ -210,7 +232,7 @@ const FORMS={
  banca:{t:"produto",f:[["nome","Produto","text"],["custo","Custo por unidade","money"],["preco","Preço de venda","money"],["prod","Qtd. produzida","int"],["vend","Qtd. vendida","int"],["obs","Observações","area"]]},
  entradas:{t:"entrada",f:[["data","Data","date"],["desc","Descrição","text"],["orig","Origem","sel",ORIG],["valor","Valor","money"]]}
 };
-const S={gastos:{},banca:{},entradas:{},cfg:{}};
+const S={gastos:{},banca:{},entradas:{},fluxo:{},cfg:{}};
 let senha="",pend=0,gen=0,online=false,avisou=false;
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -238,13 +260,13 @@ async function api(body){
  return j;
 }
 function cache(){try{localStorage.setItem(CK,JSON.stringify(S))}catch(e){}}
-function fromCache(){try{const d=JSON.parse(localStorage.getItem(CK)||"{}");for(const k of ["gastos","banca","entradas","cfg"])if(d[k])S[k]=d[k]}catch(e){}}
+function fromCache(){try{const d=JSON.parse(localStorage.getItem(CK)||"{}");for(const k of ["gastos","banca","entradas","fluxo","cfg"])if(d[k])S[k]=d[k]}catch(e){}}
 async function load(){
  const g=gen;
  try{
   const j=await api({acao:"carregar"});
   if(g!==gen||pend>0)return;
-  const d=j.dados;for(const k of ["gastos","banca","entradas"])S[k]=d[k]||{};S.cfg=d.cfg||{};
+  const d=j.dados;for(const k of ["gastos","banca","entradas","fluxo"])S[k]=d[k]||{};S.cfg=d.cfg||{};
   online=true;cache();render();if(d.provisoria&&!avisou){avisou=true;abrirSenha(true)}st("Tudo salvo na Planilha Google · quem tem a senha vê os mesmos números.");
  }catch(e){
   if(e.code==="senha"){lock("Senha incorreta. Tente de novo.");return}
@@ -267,24 +289,96 @@ function del(col,id){
 }
 const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 
+/* ---------- fluxo de caixa ---------- */
+const FXE="Entradas";
+const ymS=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0");
+const mAdd=(ym,k)=>{const[y,m]=ym.split("-").map(Number);return ymS(new Date(y,m-1+k,1))};
+const MES=ym=>{const[y,m]=ym.split("-").map(Number);const s=new Date(y,m-1,1).toLocaleDateString("pt-BR",{month:"long",year:"numeric"});return s[0].toUpperCase()+s.slice(1)};
+const fxId=(ym,cat)=>ym+"|"+cat;
+const fxGet=(ym,cat)=>S.fluxo[fxId(ym,cat)]||{};
+const v2=v=>num(v).toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2});
+let fxMes=null;
+function fxMeses(){
+ const t=ymS(today()),all=[t];
+ for(const f of Object.values(S.fluxo))if(f.mes)all.push(String(f.mes).slice(0,7));
+ for(const e of Object.values(S.entradas))if(e.data)all.push(e.data.slice(0,7));
+ all.push(S.cfg.data?S.cfg.data.slice(0,7):mAdd(t,11));
+ all.sort();const out=[];for(let m=all[0];m<=all[all.length-1]&&out.length<120;m=mAdd(m,1))out.push(m);return out;
+}
+function fxCats(){
+ const used=new Set(arr("gastos").map(g=>g.cat||"Outros"));
+ for(const f of Object.values(S.fluxo))if(f.cat&&f.cat!==FXE)used.add(f.cat);
+ const l=[...CATS.filter(c=>used.has(c)),...[...used].filter(c=>!CATS.includes(c))];
+ return l.length?l:CATS.slice();
+}
+function fxTot(ym,cats){
+ let gp=0,gr=0;for(const c of cats){const f=fxGet(ym,c);gp+=num(f.plan);gr+=num(f.real)}
+ return{gp,gr,ep:num(fxGet(ym,FXE).plan),er:sum(arr("entradas").filter(e=>(e.data||"").startsWith(ym)),e=>num(e.valor))};
+}
+const fxDif=d=>Math.abs(d)<.005?"–":`<span class="${d<0?"neg":"pos"}">${d>0?"+":""}${esc(brl(d))}</span>`;
+function renderFluxo(){
+ const ms=fxMeses(),t=ymS(today()),wm=S.cfg.data?S.cfg.data.slice(0,7):null;
+ if(!fxMes||!ms.includes(fxMes))fxMes=ms.includes(t)?t:ms[0];
+ const cats=fxCats(),T=fxTot(fxMes,cats);
+ const nav=`<div class="fx-nav"><button type="button" class="ghost" data-fxm="-1" aria-label="Mês anterior" ${fxMes===ms[0]?"disabled":""}>‹</button><select id="fxsel" aria-label="Mês">${ms.map(m=>`<option value="${m}"${m===fxMes?" selected":""}>${esc(MES(m))}${m===wm?" 💍":""}${m===t?" (este mês)":""}</option>`).join("")}</select><button type="button" class="ghost" data-fxm="1" aria-label="Próximo mês" ${fxMes===ms[ms.length-1]?"disabled":""}>›</button></div>`;
+ const inp=(cat,k)=>{const v=fxGet(fxMes,cat)[k];return`<input class="fx-in" data-fx="${esc(cat)}" data-k="${k}" inputmode="decimal" placeholder="0,00" aria-label="${esc(cat)}: ${k==="plan"?"planejado":"realizado"}" value="${has(v)?esc(v2(v)):""}">`};
+ const mes=`<table class="stack"><thead><tr><th>Categoria</th><th class="n">Planejado</th><th class="n">Realizado</th><th class="n">Diferença</th></tr></thead><tbody>`+
+  `<tr class="ent"><td><b>Entradas</b><small>dinheiro que entra no mês</small></td><td class="n">${inp(FXE,"plan")}</td><td class="n" data-o="er">${esc(brl(T.er))}</td><td class="n" data-o="ed">${fxDif(T.er-T.ep)}</td></tr>`+
+  cats.map((c,i)=>{const f=fxGet(fxMes,c);return`<tr><td>${esc(c)}</td><td class="n">${inp(c,"plan")}</td><td class="n">${inp(c,"real")}</td><td class="n" data-o="d${i}">${has(f.plan)||has(f.real)?fxDif(num(f.plan)-num(f.real)):"–"}</td></tr>`}).join("")+
+  `</tbody><tfoot><tr><td>Total de gastos</td><td class="n" data-o="gp">${esc(brl(T.gp))}</td><td class="n" data-o="gr">${esc(brl(T.gr))}</td><td class="n" data-o="gd">${fxDif(T.gp-T.gr)}</td></tr><tr><td>Saldo do mês<small>entradas − gastos</small></td><td class="n" data-o="sp">${esc(brl(T.ep-T.gp))}</td><td class="n" data-o="sr"><span class="${T.er-T.gr<0?"neg":""}">${esc(brl(T.er-T.gr))}</span></td><td></td></tr></tfoot></table>`;
+ let acc=0;const R=ms.map(m=>{const x=fxTot(m,cats);acc+=x.er-x.gr;return{m,...x,acc}});
+ const todos=`<table class="stack"><thead><tr><th>Mês</th><th class="n">Gastos planejados</th><th class="n">Gastos realizados</th><th class="n">Diferença</th><th class="n">Entradas realizadas</th><th class="n">Saldo acumulado</th></tr></thead><tbody>${R.map(x=>`<tr data-fxgo="${x.m}" tabindex="0" class="${x.m===fxMes?"sel":""}"><td>${esc(MES(x.m))}${x.m===wm?" 💍":""}</td><td class="n">${x.gp?esc(brl(x.gp)):"–"}</td><td class="n">${x.gr?esc(brl(x.gr)):"–"}</td><td class="n">${x.gp||x.gr?fxDif(x.gp-x.gr):"–"}</td><td class="n">${x.er?esc(brl(x.er)):"–"}</td><td class="n"><span class="${x.acc<0?"neg":""}">${esc(brl(x.acc))}</span></td></tr>`).join("")}</tbody><tfoot><tr><td>Total</td><td class="n">${esc(brl(sum(R,x=>x.gp)))}</td><td class="n">${esc(brl(sum(R,x=>x.gr)))}</td><td class="n">${fxDif(sum(R,x=>x.gp-x.gr))}</td><td class="n">${esc(brl(sum(R,x=>x.er)))}</td><td class="n">${esc(brl(acc))}</td></tr></tfoot></table>`;
+ $("#fx-nav").innerHTML=nav;$("#fx-todos").innerHTML=todos;
+ /* sem recriar os campos enquanto alguém digita */
+ const box=$("#fx-mes"),key=fxMes+"|"+cats.join("|"),a=document.activeElement;
+ if(box.dataset.key===key&&a&&box.contains(a)&&a.dataset.fx!==undefined){
+  const tmp=document.createElement("div");tmp.innerHTML=mes;
+  for(const o of tmp.querySelectorAll("[data-o]"))box.querySelector(`[data-o="${o.dataset.o}"]`).innerHTML=o.innerHTML;
+  for(const i of tmp.querySelectorAll("input[data-fx]")){const el=box.querySelector(`input[data-fx="${CSS.escape(i.dataset.fx)}"][data-k="${i.dataset.k}"]`);if(el&&el!==a)el.value=i.value}
+ }else{box.innerHTML=mes;box.dataset.key=key}
+}
+document.addEventListener("change",ev=>{
+ const e=ev.target;
+ if(e.id==="fxsel"){fxMes=e.value;render();return}
+ if(e.dataset?.fx===undefined||!e.classList.contains("fx-in"))return;
+ const cat=e.dataset.fx,k=e.dataset.k,id=fxId(fxMes,cat),raw=e.value.trim(),val=raw===""?null:Math.round(n(raw)*100)/100;
+ if(raw!==""&&!/^[\d.,\s]*$/.test(raw.replace(/^R\$\s*/,""))){toast("Use só números, por exemplo 1.500,00");e.value=has(fxGet(fxMes,cat)[k])?v2(fxGet(fxMes,cat)[k]):"";return}
+ const o={...(S.fluxo[id]||{c:Date.now()}),mes:fxMes+"-01",cat,[k]:val,u:Date.now()};
+ if(val!==null)e.value=v2(val);
+ /* redesenha depois que o cursor já foi para o próximo campo */
+ if(!has(o.plan)&&!has(o.real)){if(S.fluxo[id]){delete S.fluxo[id];setTimeout(render,0);send({acao:"apagar",col:"fluxo",id})}return}
+ S.fluxo[id]=o;setTimeout(render,0);send({acao:"salvar",col:"fluxo",id,obj:o});
+});
+document.addEventListener("click",ev=>{
+ const b=ev.target.closest("[data-fxm],[data-fxgo]");if(!b)return;
+ const ms=fxMeses(),i=ms.indexOf(fxMes);
+ fxMes=b.dataset.fxgo||ms[Math.max(0,Math.min(ms.length-1,i+Number(b.dataset.fxm)))];render();
+ if(b.dataset.fxgo)$("#fx-nav").scrollIntoView({behavior:"smooth",block:"start"});
+});
+document.addEventListener("keydown",ev=>{
+ const r=ev.target.closest?.("tr[data-fxgo]");if(r&&(ev.key==="Enter"||ev.key===" ")){ev.preventDefault();r.click()}
+ if(ev.target.classList?.contains("fx-in")&&ev.key==="Enter"){ev.preventDefault();const l=[...document.querySelectorAll("#fx-mes .fx-in")],i=l.indexOf(ev.target);(l[i+1]||ev.target).focus();if(!l[i+1])ev.target.blur()}
+});
+
 /* ---------- render ---------- */
 function render(){
+ renderFluxo();
  const G=arr("gastos"),B=arr("banca"),E=arr("entradas");
  const tPrev=sum(G,prev),tPago=sum(G,g=>num(g.pago)),tB=sum(B,lucro),tE=sum(E,e=>num(e.valor));
- const arrec=tB+tE,rest=Math.max(0,tPrev-arrec);
+ const arrec=tB+tE,tFalta=sum(G,falta),caixa=Math.max(0,arrec-tPago),rest=Math.max(0,tFalta-caixa);
  $("#falta").textContent=brl(rest);
  $("#f-prev").textContent=brl(tPrev);$("#f-pago").textContent=brl(tPago);
  $("#f-banca").textContent=brl(tB);$("#f-ent").textContent=brl(tE);
- const pc=tPrev>0?Math.min(1,arrec/tPrev):0;
+ const pc=tPrev>0?Math.min(1,(tPrev-rest)/tPrev):0;
  $("#barf").style.width=(pc*100).toFixed(1)+"%";
- $("#pct").textContent=Math.round(pc*100)+"% da meta · arrecadado "+brl(arrec);
+ $("#pct").textContent=Math.round(pc*100)+"% da meta · já pago "+brl(tPago)+(caixa>0?" · guardado "+brl(caixa):"");
  const wd=pd(S.cfg.data);
  if(document.activeElement!==$("#wdate"))$("#wdate").value=S.cfg.data||"";
  if(wd){
   const t=today(),dias=Math.round((wd-t)/864e5);
   let meses=(wd.getFullYear()-t.getFullYear())*12+wd.getMonth()-t.getMonth();if(wd.getDate()<t.getDate())meses--;meses=Math.max(0,meses);
   $("#cd").textContent=dias>0?"faltam "+dias+" dias":dias===0?"é hoje!":"já passou";
-  $("#mes").innerHTML=rest<=0&&tPrev>0?"Meta batida! Sobram <b>"+esc(brl(arrec-tPrev))+"</b>.":meses>0?"Juntando <b>"+esc(brl(rest/meses))+"</b> por mês nos "+meses+" meses que faltam.":"Menos de um mês para o casamento.";
+  $("#mes").innerHTML=rest<=0&&tPrev>0?"Meta batida! Sobram <b>"+esc(brl(caixa-tFalta))+"</b>.":meses>0?"Juntando <b>"+esc(brl(rest/meses))+"</b> por mês nos "+meses+" meses que faltam.":"Menos de um mês para o casamento.";
  }else{$("#cd").textContent="";$("#mes").textContent=rest<=0&&tPrev>0?"Meta batida!":"Coloque a data do casamento para ver quanto juntar por mês."}
 
  /* resumo */
@@ -355,7 +449,7 @@ let tt,undoFn;
 function toast(m,undo){$("#tmsg").textContent=m;undoFn=undo;$("#tundo").hidden=!undo;$("#toast").hidden=false;clearTimeout(tt);tt=setTimeout(()=>$("#toast").hidden=true,6000)}
 $("#tundo").addEventListener("click",()=>{$("#toast").hidden=true;undoFn&&undoFn()});
 
-const VIEWS=["resumo","gastos","banca","entradas"];
+const VIEWS=["resumo","fluxo","gastos","banca","entradas"];
 function route(){const h=location.hash.slice(1),v=VIEWS.includes(h)?h:"resumo";for(const x of VIEWS)$("#v-"+x).hidden=x!==v;document.querySelectorAll("nav a").forEach(a=>a.toggleAttribute("aria-current",a.getAttribute("href")==="#"+v))}
 addEventListener("hashchange",route);route();
 render();
@@ -376,7 +470,7 @@ async function buildXlsx(){
  const B=arr("banca").sort((a,b)=>(a.c||0)-(b.c||0));
  const E=arr("entradas").sort((a,b)=>(a.data||"").localeCompare(b.data||""));
 
- const res=wb.addWorksheet("Resumo"),wg=wb.addWorksheet("Gastos"),wbn=wb.addWorksheet("Banca"),we=wb.addWorksheet("Entradas");
+ const res=wb.addWorksheet("Resumo"),wf=wb.addWorksheet("Fluxo de caixa"),wg=wb.addWorksheet("Gastos"),wbn=wb.addWorksheet("Banca"),we=wb.addWorksheet("Entradas");
 
  /* Gastos */
  head(wg,[["Categoria",24],["Fornecedor / item",28],["Orçado",15],["Fechado",15],["Pago",15],["Previsto",15],["Falta pagar",15],["Vencimento",13],["Status",13],["Observações",36]]);
@@ -418,10 +512,10 @@ async function buildXlsx(){
   ["Outras entradas",{formula:`Entradas!D${te}`}],
   ["Total arrecadado",{formula:"B11+B12"},null,true],
   null,
-  ["Saldo (arrecadado − previsto)",{formula:"B13-B7"},null,true],
-  ["Ainda falta juntar",{formula:"MAX(0,B7-B13)"},null,true],
+  ["Dinheiro guardado (arrecadado − já pago)",{formula:"MAX(0,B13-B8)"},null,true],
+  ["Ainda falta juntar",{formula:"MAX(0,B9-B15)"},null,true],
   ["Juntar por mês",{formula:'IF(B5=0,B16,B16/B5)'},null,true],
-  ["Meta atingida",{formula:'IF(B7=0,0,MIN(1,B13/B7))'},"0%",true]];
+  ["Meta atingida",{formula:'IF(B7=0,0,MIN(1,(B7-B16)/B7))'},"0%",true]];
  rows.forEach((x,i)=>{if(!x)return;const r=i+4;const a=res.getCell("A"+r),b=res.getCell("B"+r);a.value=x[0];b.value=x[1];a.font={...fnt,bold:!!x[3]};b.font={...fnt,bold:!!x[3]};b.numFmt=x[2]||M;a.border=b.border={bottom:{style:"thin",color:{argb:"FFE5D3D6"}}}});
  ["D","E","F","G"].forEach((L,i)=>{const c=res.getCell(L+"3");c.value=["Gastos por categoria","Previsto","Pago","Falta pagar"][i];c.font={...fnt,bold:true,color:{argb:"FFFFFFFF"}};c.fill={type:"pattern",pattern:"solid",fgColor:{argb:WINE}}});
  const cats=[...new Set([...CATS,...G.map(g=>g.cat||"")])].filter(c=>c&&G.some(g=>g.cat===c));
@@ -429,7 +523,23 @@ async function buildXlsx(){
  const rc=4+cats.length;res.getCell("D"+rc).value="TOTAL";["E","F","G"].forEach(L=>{const x=res.getCell(L+rc);x.value=cats.length?{formula:`SUM(${L}4:${L}${rc-1})`}:0;x.numFmt=M});
  ["D","E","F","G"].forEach(L=>{const x=res.getCell(L+rc);x.font={...fnt,bold:true};x.fill={type:"pattern",pattern:"solid",fgColor:{argb:PINK}}});
 
- for(const ws of [wg,wbn,we])style(ws);
+ /* Fluxo de caixa */
+ head(wf,[["Mês",20],["Tipo",10],["Categoria",26],["Planejado",15],["Realizado",15],["Diferença",15]]);
+ const fcats=fxCats();
+ for(const m of fxMeses()){
+  const T=fxTot(m,fcats),ep=fxGet(m,FXE).plan;
+  if(has(ep)||T.er){const r=wf.rowCount+1;wf.addRow([MES(m),"Entrada","Entradas",nv(ep),T.er||null,{formula:`E${r}-D${r}`,result:T.er-T.ep}])}
+  for(const c of fcats){const f=fxGet(m,c);if(!has(f.plan)&&!has(f.real))continue;const r=wf.rowCount+1;wf.addRow([MES(m),"Gasto",c,nv(f.plan),nv(f.real),{formula:`D${r}-E${r}`,result:num(f.plan)-num(f.real)}])}
+ }
+ if(wf.rowCount===1)wf.addRow([]);const lf=wf.rowCount;
+ const tf1=lf+2;
+ wf.addRow([]);
+ wf.addRow(["Total de entradas","","",{formula:`SUMIF(B2:B${lf},"Entrada",D2:D${lf})`},{formula:`SUMIF(B2:B${lf},"Entrada",E2:E${lf})`},{formula:`E${tf1}-D${tf1}`}]);
+ wf.addRow(["Total de gastos","","",{formula:`SUMIF(B2:B${lf},"Gasto",D2:D${lf})`},{formula:`SUMIF(B2:B${lf},"Gasto",E2:E${lf})`},{formula:`D${tf1+1}-E${tf1+1}`}]);
+ wf.addRow(["Saldo (entradas − gastos)","","",{formula:`D${tf1}-D${tf1+1}`},{formula:`E${tf1}-E${tf1+1}`},""]);
+ ["D","E","F"].forEach(L=>wf.getColumn(L).numFmt=M);
+ for(const ws of [wf,wg,wbn,we])style(ws);
+ for(let r=tf1;r<=tf1+2;r++)tot(wf,r);
  tot(wg,tg);tot(wbn,tb);tot(we,te);
  wb.calcProperties={fullCalcOnLoad:true};
  return wb.xlsx.writeBuffer();
@@ -475,7 +585,7 @@ if(!/^https:\/\/script\.google\.com\//.test(API_URL)){
 }else{
  fromCache();render();
  if(!senha)lock();else load();
- setInterval(()=>{if(senha&&!document.hidden&&!$("#dlg").open&&!$("#dsenha").open&&!pend)load()},20000);
+ setInterval(()=>{if(senha&&!document.hidden&&!$("#dlg").open&&!$("#dsenha").open&&!pend&&!document.activeElement?.classList?.contains("fx-in"))load()},20000);
  document.addEventListener("visibilitychange",()=>{if(!document.hidden&&senha)load()});
 }
 }
